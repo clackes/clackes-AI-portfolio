@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { MODEL, genAI, keyInfo, setKey, clearKey } from './ai.js';
 import * as store from './store.js';
 import { buildPersona } from './persona.js';
 import { visitsReport } from './visits.js';
@@ -14,8 +14,6 @@ import { guestbookAll, guestbookDelete, guestbookOwnerPost, guestbookSet } from 
 import { bookingDelete, bookingSet, bookingsAll } from './booking.js';
 
 const TOKEN = process.env.PORTFOLIO_ADMIN_TOKEN || '';
-const MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-const genAI = process.env.GEMINI_API_KEY ? new GoogleGenerativeAI(process.env.GEMINI_API_KEY) : null;
 const STARTED = new Date().toISOString();
 const IMAGE_MAX = 8 * 1024 * 1024;
 
@@ -122,7 +120,8 @@ admin.get(
 admin.post(
   '/translate',
   wrap(async (req) => {
-    if (!genAI) throw new Error('Manca GEMINI_API_KEY: la traduzione automatica non è disponibile');
+    const ai = genAI();
+    if (!ai) throw new Error('Manca la chiave di Gemini: la traduzione automatica non è disponibile');
     const to = req.body?.to === 'it' ? 'it' : 'en';
     const texts = Object.fromEntries(
       Object.entries(req.body?.texts || {})
@@ -131,7 +130,7 @@ admin.post(
         .map(([k, v]) => [k, v.slice(0, 4000)]),
     );
     if (!Object.keys(texts).length) return { texts: {} };
-    const model = genAI.getGenerativeModel({
+    const model = ai.getGenerativeModel({
       model: MODEL,
       generationConfig: { temperature: 0.3, responseMimeType: 'application/json' },
       systemInstruction:
@@ -151,14 +150,17 @@ admin.post(
 );
 
 // ── AI assistant ────────────────────────────────────────────────────────────
-admin.get('/assistant', wrap(() => ({ prompt: buildPersona(store.draft()), published: buildPersona(store.published()), model: MODEL, ready: Boolean(genAI) })));
+admin.get('/assistant', wrap(() => ({ prompt: buildPersona(store.draft()), published: buildPersona(store.published()), model: MODEL, ready: Boolean(genAI()), key: keyInfo() })));
+admin.put('/assistant/key', wrap(async (req) => ({ key: await setKey(req.body?.key) })));
+admin.delete('/assistant/key', wrap(() => ({ key: clearKey() })));
 admin.post(
   '/assistant/test',
   wrap(async (req) => {
-    if (!genAI) throw new Error('Manca GEMINI_API_KEY');
+    const ai = genAI();
+    if (!ai) throw new Error('Manca la chiave di Gemini');
     const msg = String(req.body?.message || '').trim().slice(0, 1000);
     if (!msg) throw new Error('Scrivi una domanda');
-    const model = genAI.getGenerativeModel({ model: MODEL, systemInstruction: buildPersona(store.draft()) });
+    const model = ai.getGenerativeModel({ model: MODEL, systemInstruction: buildPersona(store.draft()) });
     const r = await model.generateContent({ contents: [{ role: 'user', parts: [{ text: msg }] }], generationConfig: { temperature: 0.6, maxOutputTokens: 400 } });
     return { reply: r.response.text() };
   }),
@@ -190,7 +192,7 @@ admin.get(
       builtAt: env.BUILT_AT || null,
       publicUrl: env.PUBLIC_BASE_URL || null,
       memoryMb: Math.round(process.memoryUsage().rss / 1048576),
-      ai: { ready: Boolean(genAI), model: MODEL },
+      ai: { ready: Boolean(genAI()), model: MODEL, key: keyInfo() },
       booking: Boolean(env.GOOGLE_OAUTH_CLIENT_ID && env.GOOGLE_OAUTH_CLIENT_SECRET && env.GOOGLE_OAUTH_REFRESH_TOKEN),
       guestbookLogin: { github: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET), google: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) },
       publishedAt: store.meta().publishedAt,

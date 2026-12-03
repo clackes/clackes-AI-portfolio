@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { MODEL, genAI } from './ai.js';
 import { renderShell } from './prerender.js';
 import { buildPersona } from './persona.js';
 import { published, draft, UPLOADS } from './store.js';
@@ -37,19 +37,12 @@ app.use('/api', guestbook);
 app.use('/api', booking);
 
 const PORT = process.env.PORT || 8787;
-const API_KEY = process.env.GEMINI_API_KEY;
-const MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-
-if (!API_KEY) {
-  console.warn(
-    '\n[server] GEMINI_API_KEY is not set. Copy .env.example to .env and add your key.\n'
-  );
+if (!genAI()) {
+  console.warn('\n[server] No Gemini key: set it from Nexus (Gestionale portfolio → Assistente) or GEMINI_API_KEY in .env.\n');
 }
 
-const genAI = API_KEY ? new GoogleGenerativeAI(API_KEY) : null;
-
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, hasKey: Boolean(API_KEY), model: MODEL });
+  res.json({ ok: true, hasKey: Boolean(genAI()), model: MODEL });
 });
 
 // POST /api/chat  { messages: [{ role: 'user'|'assistant', content: string }], lang?: 'en'|'it' }
@@ -58,7 +51,8 @@ app.post('/api/chat', async (req, res) => {
   const langHint = req.body?.lang === 'it' || req.body?.lang === 'en' ? req.body.lang : undefined;
 
   // No key yet → answer locally so the "Ask me anything" box still works.
-  if (!genAI) {
+  const ai = genAI();
+  if (!ai) {
     return res.json({ reply: localAnswer(messages, langHint), mode: 'local' });
   }
 
@@ -69,7 +63,7 @@ app.post('/api/chat', async (req, res) => {
       : langHint === 'en'
         ? '\n\nThe visitor is browsing in English. Reply in English unless they clearly write in another language.'
         : '';
-    const model = genAI.getGenerativeModel({
+    const model = ai.getGenerativeModel({
       model: MODEL,
       systemInstruction: buildPersona(published()) + languageDirective,
     });
