@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import { MODEL, genAI, keyInfo, setKey, clearKey } from './ai.js';
+import { MODEL, genAI, keyInfo, keyStatus, setKey, clearKey } from './ai.js';
 import * as store from './store.js';
 import { buildPersona } from './persona.js';
 import { visitsReport } from './visits.js';
@@ -150,9 +150,9 @@ admin.post(
 );
 
 // ── AI assistant ────────────────────────────────────────────────────────────
-admin.get('/assistant', wrap(() => ({ prompt: buildPersona(store.draft()), published: buildPersona(store.published()), model: MODEL, ready: Boolean(genAI()), key: keyInfo() })));
+admin.get('/assistant', wrap(async () => ({ prompt: buildPersona(store.draft()), published: buildPersona(store.published()), model: MODEL, ready: Boolean(genAI()), key: await keyStatus() })));
 admin.put('/assistant/key', wrap(async (req) => ({ key: await setKey(req.body?.key) })));
-admin.delete('/assistant/key', wrap(() => ({ key: clearKey() })));
+admin.delete('/assistant/key', wrap(async () => ({ key: await clearKey() })));
 admin.post(
   '/assistant/test',
   wrap(async (req) => {

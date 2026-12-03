@@ -39,10 +39,8 @@ export function keyInfo() {
   return { set: Boolean(key), source, hint: key ? key.slice(-4) : null, envKey: Boolean(process.env.GEMINI_API_KEY) };
 }
 
-/** Checks the key with Google (lists the models: costs nothing) before saving it. */
-export async function setKey(raw) {
-  const key = String(raw || '').trim();
-  if (!/^[\w-]{20,200}$/.test(key)) throw new Error('Questa non sembra una chiave API di Gemini');
+/** Asks Google whether the key works (lists the models: costs nothing). null = valid. */
+async function problemWith(key) {
   let res;
   try {
     res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', {
@@ -50,15 +48,40 @@ export async function setKey(raw) {
       signal: AbortSignal.timeout(15_000),
     });
   } catch {
-    throw new Error('Google non risponde: riprova tra poco');
+    return 'Google non risponde: riprova tra poco';
   }
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    const why = body?.error?.message ? `: ${String(body.error.message).slice(0, 160)}` : '';
-    throw new Error(`Google ha rifiutato la chiave (${res.status})${why}`);
+  if (res.ok) return null;
+  const body = await res.json().catch(() => ({}));
+  const why = body?.error?.message ? `: ${String(body.error.message).slice(0, 160)}` : '';
+  return `Google ha rifiutato la chiave (${res.status})${why}`;
+}
+
+const checked = new Map(); // key → { at, problem }
+
+/** keyInfo() plus whether Google accepts the key in use (cached 10 minutes). */
+export async function keyStatus() {
+  const info = keyInfo();
+  const { key } = current();
+  if (!key) return { ...info, valid: false, problem: null };
+  let c = checked.get(key);
+  if (!c || Date.now() - c.at > 10 * 60_000) {
+    c = { at: Date.now(), problem: await problemWith(key) };
+    checked.clear();
+    checked.set(key, c);
   }
+  return { ...info, valid: !c.problem, problem: c.problem };
+}
+
+/** Checks the key with Google before saving it. */
+export async function setKey(raw) {
+  const key = String(raw || '').trim();
+  if (!/^[\w.-]{20,200}$/.test(key)) throw new Error('Questa non sembra una chiave API di Gemini');
+  const problem = await problemWith(key);
+  if (problem) throw new Error(problem);
+  checked.clear();
+  checked.set(key, { at: Date.now(), problem: null });
   writeSecrets({ ...readSecrets(), gemini_key: key });
-  return keyInfo();
+  return keyStatus();
 }
 
 /** Forgets the key set from Nexus: the one in .env (if any) is used again. */
@@ -66,7 +89,7 @@ export function clearKey() {
   const s = readSecrets();
   delete s.gemini_key;
   writeSecrets(s);
-  return keyInfo();
+  return keyStatus();
 }
 
 function writeSecrets(obj) {
